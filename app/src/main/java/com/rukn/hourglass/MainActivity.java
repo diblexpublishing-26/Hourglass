@@ -57,6 +57,35 @@ public class MainActivity extends Activity {
         Hourglass(Context c){super(c);for(int i=0;i<offsets.length;i++)offsets[i]=rand.nextFloat();setLayerType(View.LAYER_TYPE_SOFTWARE,null);}
         void fill(Path path,int color){p.reset();p.setAntiAlias(true);p.setColor(color);p.setStyle(Paint.Style.FILL);getCanvas().drawPath(path,p);}
         Canvas canvas; Canvas getCanvas(){return canvas;}
+        // Approximate inner profile of the two glass chambers in local coordinates.
+        float radiusAt(float y){float t=Math.min(1,Math.abs(y)/145f);return 91f*(float)Math.sqrt(t);}
+        void drawGrain(Canvas c,float x,float y,float size,int shade){
+            p.setShader(null);p.setColor(0x66402B18);c.drawCircle(x+.35f,y+.55f,size+0.25f,p);
+            int[] tones={0xFFE9C88F,0xFFD5AC70,0xFFF1D6A5,0xFFC4975D};
+            p.setColor(tones[shade%tones.length]);c.drawCircle(x,y,size,p);
+            p.setColor(0xAFFFF5D7);c.drawCircle(x-size*.30f,y-size*.33f,size*.32f,p);
+        }
+        void drawSurfaceGrains(Canvas c,float radius,float y,boolean unused,int count){
+            Random r=new Random(7331);
+            for(int i=0;i<count;i++){
+                double angle=r.nextDouble()*Math.PI*2;float radial=(float)Math.sqrt(r.nextDouble());
+                float x=(float)Math.cos(angle)*radius*radial;
+                float depth=(float)Math.sin(angle)*radius*radial;
+                float funnel=(1-radial)*(1-radial)*Math.min(6,radius*.15f);
+                drawGrain(c,x,y+depth*.13f+funnel,.65f+r.nextFloat()*.42f,i);
+            }
+        }
+        void drawPileGrains(Canvas c,float peak,float shoulder,float amount){
+            Random r=new Random(991);
+            for(int i=0;i<320;i++){
+                float y=peak+r.nextFloat()*(145-peak);float radius=radiusAt(y)*.94f;
+                float x=(r.nextFloat()*2-1)*radius;
+                // Only place grains below the mound's sloping surface.
+                float slope=peak+(shoulder-peak)*Math.min(1,Math.abs(x)/Math.max(1,radius));
+                if(y<slope)continue;
+                drawGrain(c,x,y,.55f+r.nextFloat()*.55f,i);
+            }
+        }
         @Override protected void onDraw(Canvas c){super.onDraw(c);canvas=c;float w=getWidth(),h=getHeight(); if(w<2||h<2)return;float scale=Math.min(w/300f,h/390f);c.save();c.translate(w/2,h/2);c.scale(scale,scale);
             long now=SystemClock.elapsedRealtime();float turn=running&&flipStart>0?Math.min(1f,(now-flipStart)/720f):1f;float ease=turn*turn*(3-2*turn); if(turn<1){c.rotate(180f*(1-ease));postInvalidateOnAnimation();}
             p.reset();p.setAntiAlias(true);p.setShader(new RadialGradient(0,0,185,new int[]{0x4FCEAC71,0x101D2223,0x001D2223},null,Shader.TileMode.CLAMP));c.drawOval(-145,-170,145,170,p);p.setShader(null);
@@ -64,9 +93,45 @@ public class MainActivity extends Activity {
             Path lower=new Path();lower.moveTo(0,0);lower.cubicTo(-64,40,-90,93,-91,145);lower.lineTo(91,145);lower.cubicTo(90,93,64,40,0,0);lower.close();
             p.setShader(new LinearGradient(-90,0,90,0,new int[]{0x4DB8D2D1,0x0BFFFFFF,0x1FFFFFFF,0x42A9C8CD},new float[]{0,.38f,.7f,1},Shader.TileMode.CLAMP));c.drawPath(upper,p);c.drawPath(lower,p);p.setShader(null);
             float fraction=duration>0?Math.min(1f,Math.max(0f,(float)currentRemaining()/duration)):0;
-            c.save();c.clipPath(upper);float top=-145; float bottom=-2;float sandTop=bottom-(bottom-top)*fraction;Path topSand=new Path();topSand.moveTo(-110,sandTop);topSand.quadTo(0,sandTop+8,110,sandTop);topSand.lineTo(110,0);topSand.lineTo(-110,0);topSand.close();p.setShader(new LinearGradient(0,sandTop,0,0,0xFFE3C48B,0xFFAA7C43,Shader.TileMode.CLAMP));c.drawPath(topSand,p);p.setShader(null);c.restore();
-            c.save();c.clipPath(lower);float fill=(1-fraction)*146;Path pile=new Path();pile.moveTo(-110,145);pile.lineTo(-110,145-fill*.70f);pile.quadTo(-32,145-fill*.72f,0,145-fill);pile.quadTo(32,145-fill*.72f,110,145-fill*.70f);pile.lineTo(110,150);pile.close();p.setShader(new LinearGradient(0,145-fill,0,145,0xFFF1D6A1,0xFF9E7040,Shader.TileMode.CLAMP));c.drawPath(pile,p);p.setShader(null);c.restore();
-            if(running&&fraction>0&&turn>=1){p.setColor(0xC9F2D5A0);p.setStrokeWidth(1.2f);c.drawLine(0,3,0,Math.max(5,145-fill),p);for(int i=0;i<offsets.length;i++){float y=4+((now/8f+offsets[i]*145)%Math.max(5,141-fill));float x=(float)Math.sin(i*12.3)*2.3f;p.setColor(i%3==0?0xFFF5DFB6:0xFFD7AB69);c.drawCircle(x,y,i%4==0?1.3f:.8f,p);}postInvalidateOnAnimation();}
+            // Sand bodies are clipped to the glass. Elliptical surfaces and individually
+            // shaded particles create a depth projection without a 3D graphics engine.
+            float topLevel=-3-142*fraction;
+            float upperRadius=radiusAt(topLevel);
+            if(fraction>0.0001f){
+                c.save();c.clipPath(upper);
+                Path body=new Path();body.moveTo(-110,topLevel);body.lineTo(110,topLevel);body.lineTo(110,2);body.lineTo(-110,2);body.close();
+                p.setShader(new LinearGradient(-90,topLevel,90,topLevel,new int[]{0xFF78512D,0xFFE7C487,0xFFA97B47},null,Shader.TileMode.CLAMP));c.drawPath(body,p);p.setShader(null);
+                // The upper surface has a shallow central funnel leading to the neck.
+                p.setColor(0xFFE9CB95);c.drawOval(-upperRadius,topLevel-upperRadius*.13f,upperRadius,topLevel+upperRadius*.13f,p);
+                p.setShader(new RadialGradient(0,topLevel+upperRadius*.08f,Math.max(1,upperRadius*.5f),new int[]{0xAA73502C,0x0073502C},null,Shader.TileMode.CLAMP));c.drawOval(-upperRadius,topLevel-upperRadius*.13f,upperRadius,topLevel+upperRadius*.13f,p);p.setShader(null);
+                drawSurfaceGrains(c,upperRadius,topLevel,false,220);
+                c.restore();
+            }
+            float accumulated=1-fraction;
+            if(accumulated>0.0001f){
+                c.save();c.clipPath(lower);
+                // A conical mound: its summit rises gradually from the base to the neck.
+                float peak=145-142*accumulated;
+                float shoulder=145-108*accumulated;
+                Path pile=new Path();pile.moveTo(-100,145);pile.lineTo(-100,shoulder);pile.quadTo(-45,shoulder,0,peak);pile.quadTo(45,shoulder,100,shoulder);pile.lineTo(100,145);pile.close();
+                p.setShader(new LinearGradient(-90,peak,90,145,new int[]{0xFF7F5732,0xFFE8C58B,0xFF98703D},null,Shader.TileMode.CLAMP));c.drawPath(pile,p);p.setShader(null);
+                drawPileGrains(c,peak,shoulder,accumulated);
+                c.restore();
+            }
+            if(running&&fraction>0&&turn>=1){
+                // Particles travel from the throat to the moving summit, never through glass.
+                float peak=145-142*accumulated;
+                c.save();c.clipPath(lower);
+                p.setColor(0x75EBCB94);p.setStrokeWidth(.8f);c.drawLine(0,2,0,Math.max(2,peak),p);
+                float fall=Math.max(1,peak-2);
+                for(int i=0;i<38;i++){
+                    float phase=(now/540f+offsets[i])%1f;
+                    float y=2+fall*phase*phase;
+                    float x=(float)Math.sin(i*12.3+phase*4)*(.6f+phase*1.4f);
+                    drawGrain(c,x,y,1.05f+(i%3)*.17f,i);
+                }
+                c.restore();postInvalidateOnAnimation();
+            }
             p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.2f);p.setColor(0xB8E5EEE9);p.setShadowLayer(5,0,0,0x5576A6A7);c.drawPath(upper,p);c.drawPath(lower,p);p.clearShadowLayer();p.setStyle(Paint.Style.FILL);
             p.setColor(0x55FFFFFF);c.drawRoundRect(-85,-138,-81,-105,3,3,p);c.drawRoundRect(81,107,84,136,2,2,p);
             p.setShader(new LinearGradient(0,-159,0,-139,new int[]{0xFF8D6D45,0xFFF1D398,0xFF8E6941},null,Shader.TileMode.CLAMP));c.drawRoundRect(-105,-158,105,-141,6,6,p);p.setShader(new LinearGradient(0,141,0,159,new int[]{0xFF8E6941,0xFFF1D398,0xFF80603C},null,Shader.TileMode.CLAMP));c.drawRoundRect(-105,141,105,158,6,6,p);p.setShader(null);c.restore();}
